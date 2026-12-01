@@ -1,0 +1,149 @@
+// Leak node v1: no Wi-Fi yet. Sensors -> state -> OLED/LEDs/buzzer + JSON on Serial.
+// Libraries: Adafruit SSD1306, Adafruit GFX, DHT sensor library, Adafruit Unified Sensor
+
+#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+#include <DHT.h>
+
+// ---------- settings you may change ----------
+const char* ZONE = "Kitchen";
+const float HUM_WARN = 80.0;        // % humidity for EARLY_WARNING
+const int   VIB_PULSES = 5;         // pulses within VIB_WINDOW = abnormal vibration
+const unsigned long VIB_WINDOW = 2000;
+// Check these with the Serial Monitor (see notes): which pin level means "wet" / "vibrating"
+const int WET_LEVEL = LOW;          // rain module DO goes LOW when wet (most modules)
+const int VIB_LEVEL = HIGH;         // SW-420 DO goes HIGH on vibration (most modules)
+
+// ---------- pins (match the 3D guide) ----------
+const int PIN_SW   = 14;
+const int PIN_RAIN = 19;
+const int PIN_DHT  = 32;
+const int PIN_RED  = 25;
+const int PIN_GRN  = 26;
+const int PIN_BUZ  = 33;
+const int PIN_SDA  = 21;
+const int PIN_SCL  = 22;
+
+Adafruit_SSD1306 oled(128, 64, &Wire, -1);
+DHT dht(PIN_DHT, DHT22);
+bool oledOk = false;
+
+enum State { NORMAL, EARLY_WARNING, CONFIRMED_LEAK, SENSOR_FAULT };
+const char* NAMES[] = {"NORMAL", "EARLY_WARNING", "CONFIRMED_LEAK", "SENSOR_FAULT"};
+
+float hum = NAN, temp = NAN;
+int dhtFails = 0;
+bool water = false, vibAbn = false;
+int lastSw = LOW;
+unsigned long vibStart = 0;
+int vibCount = 0;
+unsigned long tDht = 0, tOled = 0, tJson = 0;
+State st = NORMAL;
+
+void beep(int ms) { digitalWrite(PIN_BUZ, HIGH); delay(ms); digitalWrite(PIN_BUZ, LOW); }
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(PIN_SW, INPUT);
+  pinMode(PIN_RAIN, INPUT);
+  pinMode(PIN_RED, OUTPUT);
+  pinMode(PIN_GRN, OUTPUT);
+  pinMode(PIN_BUZ, OUTPUT);
+  Wire.begin(PIN_SDA, PIN_SCL);
+  dht.begin();
+
+  oledOk = oled.begin(SSD1306_SWITCHCAPVCC, 0x3C);
+  if (!oledOk) Serial.println("OLED not found (check SDA/SCL/VCC/GND and soldering)");
+
+  // power-on self test: both LEDs + short beep + splash
+  digitalWrite(PIN_RED, HIGH); digitalWrite(PIN_GRN, HIGH);
+  if (oledOk) {
+    oled.clearDisplay(); oled.setTextColor(SSD1306_WHITE);
+    oled.setTextSize(2); oled.setCursor(0, 8);  oled.println("Leak node");
+    oled.setTextSize(1); oled.setCursor(0, 36); oled.print("Zone: "); oled.println(ZONE);
+    oled.setCursor(0, 50); oled.println("Self test...");
+    oled.display();
+  }
+  beep(150);
+  delay(1200);
+  digitalWrite(PIN_RED, LOW); digitalWrite(PIN_GRN, LOW);
+  vibStart = millis();
+}
+
+void readSensors() {
+  unsigned long now = millis();
+
+  water = (digitalRead(PIN_RAIN) == WET_LEVEL);
+
+  // count vibration pulses (rising edges) inside a sliding window
+  int sw = digitalRead(PIN_SW);
+  if (sw == VIB_LEVEL && lastSw != VIB_LEVEL) vibCount++;
+  lastSw = sw;
+  if (now - vibStart >= VIB_WINDOW) {
+    vibAbn = (vibCount >= VIB_PULSES);
+    vibCount = 0;
+    vibStart = now;
+  }
+
+  // DHT22 needs >= 2 s between reads
+  if (now - tDht >= 2000) {
+    tDht = now;
+    float h = dht.readHumidity(), t = dht.readTemperature();
+    if (isnan(h) || isnan(t)) {
+      if (dhtFails < 100) dhtFails++;
+    } else {
+      dhtFails = 0; hum = h; temp = t;
+    }
+  }
+}
+
+State decide() {
+  if (water) return CONFIRMED_LEAK;                       // direct water always wins
+  if (dhtFails >= 3) return SENSOR_FAULT;                 // DHT disconnected / broken
+  if ((!isnan(hum) && hum > HUM_WARN) || vibAbn) return EARLY_WARNING;
+  return NORMAL;
+}
+
+void drive() {
+  unsigned long now = millis();
+  bool slow = (now / 500) % 2, fast = (now / 150) % 2;
+  switch (st) {
+    case NORMAL:         digitalWrite(PIN_GRN, HIGH); digitalWrite(PIN_RED, LOW);  digitalWrite(PIN_BUZ, LOW); break;
+    case EARLY_WARNING:  digitalWrite(PIN_GRN, LOW);  digitalWrite(PIN_RED, slow); digitalWrite(PIN_BUZ, LOW); break;
+    case CONFIRMED_LEAK: digitalWrite(PIN_GRN, LOW);  digitalWrite(PIN_RED, HIGH); digitalWrite(PIN_BUZ, fast); break;
+    case SENSOR_FAULT:   digitalWrite(PIN_GRN, fast); digitalWrite(PIN_RED, !fast); digitalWrite(PIN_BUZ, LOW);  break;
+  }
+}
+
+void drawOled() {
+  if (!oledOk) return;
+  oled.clearDisplay(); oled.setTextColor(SSD1306_WHITE);
+  oled.setTextSize(1); oled.setCursor(0, 0); oled.print("Zone: "); oled.println(ZONE);
+  oled.setTextSize(2); oled.setCursor(0, 14);
+  oled.println(st == NORMAL ? "NORMAL" : st == EARLY_WARNING ? "WARNING" : st == CONFIRMED_LEAK ? "LEAK!" : "FAULT");
+  oled.setTextSize(1);
+  oled.setCursor(0, 38);
+  if (isnan(hum)) oled.print("T/H: --"); else { oled.print("T:"); oled.print(temp, 1); oled.print("C H:"); oled.print(hum, 0); oled.print("%"); }
+  oled.setCursor(0, 50);
+  oled.print("Water:"); oled.print(water ? "YES" : "no");
+  oled.print(" Vib:"); oled.print(vibAbn ? "YES" : "no");
+  oled.display();
+}
+
+void printJson() {
+  char h[12], t[12];
+  if (isnan(hum)) strcpy(h, "null"); else snprintf(h, sizeof h, "%.1f", hum);
+  if (isnan(temp)) strcpy(t, "null"); else snprintf(t, sizeof t, "%.1f", temp);
+  Serial.printf("{\"zone\":\"%s\",\"status\":\"%s\",\"water\":%s,\"vibration\":%s,\"humidity\":%s,\"temp\":%s}\n",
+                ZONE, NAMES[st], water ? "true" : "false", vibAbn ? "true" : "false", h, t);
+}
+
+void loop() {
+  readSensors();
+  st = decide();
+  drive();
+  unsigned long now = millis();
+  if (now - tOled >= 300)  { tOled = now; drawOled(); }
+  if (now - tJson >= 1000) { tJson = now; printJson(); }
+}
