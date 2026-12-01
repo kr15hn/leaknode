@@ -6,6 +6,8 @@
 #include <Adafruit_SSD1306.h>
 #include <DHT.h>
 
+// ---------- Mock States ----------
+#define ENABLE_MOCK  true
 // ---------- WiFi ----------
 #define ENABLE_WIFI  true
 #if ENABLE_WIFI
@@ -51,6 +53,37 @@ unsigned long vibStart = 0;
 int vibCount = 0;
 unsigned long tDht = 0, tOled = 0, tJson = 0;
 State st = NORMAL;
+
+#if ENABLE_MOCK
+// Fake conditions. Toggle from Serial Monitor: w = water, v = vibration, h = humidity, f = DHT fault, c = clear all.
+// BOOT button (IO0) on the ESP32 also toggles fake water.
+bool mockWater = false, mockVib = false, mockHum = false, mockFault = false;
+int lastBoot = HIGH;
+
+void handleMock() {
+  while (Serial.available()) {
+    char c = Serial.read();
+    if (c == 'w') mockWater = !mockWater;
+    else if (c == 'v') mockVib = !mockVib;
+    else if (c == 'h') mockHum = !mockHum;
+    else if (c == 'f') mockFault = !mockFault;
+    else if (c == 'c') mockWater = mockVib = mockHum = mockFault = false;
+    else continue;
+    Serial.printf("MOCK water=%d vib=%d hum=%d fault=%d\n", mockWater, mockVib, mockHum, mockFault);
+  }
+  int b = digitalRead(0);
+  if (b == LOW && lastBoot == HIGH) { mockWater = !mockWater; Serial.printf("MOCK water=%d (BOOT button)\n", mockWater); }
+  lastBoot = b;
+}
+
+void applyMock() {
+  if (mockWater) water = true;
+  if (mockVib)   vibAbn = true;
+  if (mockHum)   hum = 90.0;
+  if (mockFault) dhtFails = 3;
+}
+#endif
+
 #if ENABLE_WIFI
 State lastSent = NORMAL;
 unsigned long tWifiTry = 0, tAlertTry = 0;
@@ -94,6 +127,9 @@ void setup() {
   pinMode(PIN_RED, OUTPUT);
   pinMode(PIN_GRN, OUTPUT);
   pinMode(PIN_BUZ, OUTPUT);
+#if ENABLE_MOCK
+  pinMode(0, INPUT_PULLUP);
+#endif
   Wire.begin(PIN_SDA, PIN_SCL);
   dht.begin();
 
@@ -123,6 +159,10 @@ void setup() {
 void readSensors() {
   unsigned long now = millis();
 
+#if ENABLE_MOCK
+  handleMock();
+#endif
+
   water = (digitalRead(PIN_RAIN) == WET_LEVEL);
 
   // count vibration pulses (rising edges) inside a sliding window
@@ -145,6 +185,9 @@ void readSensors() {
       dhtFails = 0; hum = h; temp = t;
     }
   }
+#if ENABLE_MOCK
+  applyMock();
+#endif
 }
 
 State decide() {
