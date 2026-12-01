@@ -1,11 +1,18 @@
-// Leak node v1: no Wi-Fi yet. Sensors -> state -> OLED/LEDs/buzzer + JSON on Serial.
+// Leak node v1: With Wi-Fi. Sensors -> state -> OLED/LEDs/buzzer + JSON on Serial.
 // Libraries: Adafruit SSD1306, Adafruit GFX, DHT sensor library, Adafruit Unified Sensor
 
 #include <Wire.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
 #include <DHT.h>
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
+#include <HTTPClient.h>
 
+// ---------- WiFi ----------
+const char* WIFI_SSID = "krishn";
+const char* WIFI_PASS = "passwordhere";
+const char* NTFY_TOPIC = "leaknode-v1";
 // ---------- settings you may change ----------
 const char* ZONE = "Kitchen";
 const float HUM_WARN = 80.0;        // % humidity for EARLY_WARNING
@@ -41,6 +48,38 @@ int vibCount = 0;
 unsigned long tDht = 0, tOled = 0, tJson = 0;
 State st = NORMAL;
 
+State lastSent = NORMAL;
+unsigned long tWifiTry = 0, tAlertTry = 0;
+bool wasConnected = false;
+
+void wifiKeepAlive() {
+  bool ok = (WiFi.status() == WL_CONNECTED);
+  if (ok && !wasConnected) { Serial.print("WiFi connected, IP "); Serial.println(WiFi.localIP()); }
+  wasConnected = ok;
+  if (ok || millis() - tWifiTry < 10000) return;   // retry every 10 s, never blocks
+  tWifiTry = millis();
+  Serial.println("WiFi: connecting...");
+  WiFi.disconnect();
+  WiFi.begin(WIFI_SSID, WIFI_PASS);
+}
+
+bool sendAlert() {
+  if (WiFi.status() != WL_CONNECTED) { Serial.println("ntfy: no WiFi, will retry"); return false; }
+  WiFiClientSecure client; client.setInsecure();
+  HTTPClient http;
+  http.setTimeout(4000);
+  if (!http.begin(client, String("https://ntfy.sh/") + NTFY_TOPIC)) return false;
+  http.addHeader("Title", String(ZONE) + ": " + NAMES[st]);
+  http.addHeader("Priority", st == CONFIRMED_LEAK ? "urgent" : "default");
+  http.addHeader("Tags", st == CONFIRMED_LEAK ? "rotating_light" : "warning");
+  String body = String("Water: ") + (water ? "yes" : "no") + ", vibration: " + (vibAbn ? "yes" : "no");
+  if (!isnan(hum)) body += ", humidity " + String(hum, 0) + "%, temp " + String(temp, 1) + "C";
+  int code = http.POST(body);
+  Serial.printf("ntfy HTTP %d\n", code);
+  http.end();
+  return code >= 200 && code < 300;
+}
+
 void beep(int ms) { digitalWrite(PIN_BUZ, HIGH); delay(ms); digitalWrite(PIN_BUZ, LOW); }
 
 void setup() {
@@ -69,6 +108,9 @@ void setup() {
   delay(1200);
   digitalWrite(PIN_RED, LOW); digitalWrite(PIN_GRN, LOW);
   vibStart = millis();
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(WIFI_SSID, WIFI_PASS);
+  tWifiTry = millis();
 }
 
 void readSensors() {
@@ -142,6 +184,11 @@ void printJson() {
 void loop() {
   readSensors();
   st = decide();
+  wifiKeepAlive();
+  if (st != lastSent && millis() - tAlertTry >= 5000) {
+    tAlertTry = millis();
+    if (sendAlert()) lastSent = st;
+  }
   drive();
   unsigned long now = millis();
   if (now - tOled >= 300)  { tOled = now; drawOled(); }
