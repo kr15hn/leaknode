@@ -1,0 +1,85 @@
+# Water Leak Detector
+
+B.Tech 1st semester Electronics project. An ESP32 node that detects water
+leaks and shows the status on an OLED.
+
+## What it does
+
+It has 4 states:
+
+- NORMAL: green LED on
+- EARLY_WARNING: humidity above 80% or lots of vibration. Red LED blinks slowly
+- CONFIRMED_LEAK: water on the sensor plate. Red LED on and buzzer beeps
+- SENSOR_FAULT: DHT22 stopped giving readings. Both LEDs flash
+
+It also prints the readings to the serial monitor and can send a phone
+notification using ntfy.
+
+## Parts
+
+- ESP32 NodeMCU-32
+- Rain/water sensor module (MH-RD)
+- DHT22
+- SW-420 vibration sensor
+- 0.96 inch OLED (SSD1306)
+- Red and green LED with 220 ohm resistors
+- 5V buzzer
+- Breadboard and jumper wires
+
+## Pins
+
+- SW-420 DO: `GPIO 14`
+- Rain sensor DO: `GPIO 19`
+- DHT22 OUT: `GPIO 32`
+- OLED SDA: `GPIO 21`
+- OLED SCL: `GPIO 22`
+- Red LED: `GPIO 25`
+- Green LED: `GPIO 26`
+- Buzzer: `GPIO 33`
+
+All sensors are powered from 3.3V.
+
+## Libraries
+
+- `Adafruit SSD1306`
+- `Adafruit GFX Library`
+- `DHT sensor library`
+- `Adafruit Unified Sensor`
+
+Board is ESP32 Dev Module in Arduino IDE.
+
+## How to use
+
+1. Open the code in Arduino IDE and upload it.
+2. For Wi-Fi alerts set ENABLE_WIFI to true and put your Wi-Fi name, password
+   and an ntfy topic in the code. It only works on 2.4 GHz Wi-Fi.
+3. To test without water, turn on mock mode (see below).
+
+## Mock mode
+
+Mock mode lets you test the states without water or touching the sensors.
+Set ENABLE_MOCK to true in the code, upload, and open the serial monitor
+(115200). Send one of these letters:
+
+- w: fake water leak (CONFIRMED_LEAK)
+- v: fake vibration (EARLY_WARNING)
+- h: fake high humidity, 90% (EARLY_WARNING)
+- f: fake DHT22 fault (SENSOR_FAULT)
+- c: clear all fake states
+
+Each letter switches its state on, and sending it again switches it off.
+The BOOT button on the ESP32 also switches fake water on and off.
+
+Water overrides everything, so if fake water is on you will always see
+CONFIRMED_LEAK. Set ENABLE_MOCK back to false when you are done so a wrong
+key press can not trigger a fake alert.
+
+## Problems
+
+- Buzzer is 5V but we run it from 3.3V so it is not very loud
+- Thresholds are not tested properly yet
+- Phone app is not made yet
+
+## Team
+
+Omansh Krishn, Nishant Dubey, Harsh Pandey, Ramnath V.
