@@ -5,14 +5,18 @@
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
 #include <DHT.h>
+
+// ---------- WiFi ----------
+#define ENABLE_WIFI  true
+#if ENABLE_WIFI
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
 
-// ---------- WiFi ----------
 const char* WIFI_SSID = "krishn";
 const char* WIFI_PASS = "passwordhere";
 const char* NTFY_TOPIC = "leaknode-v1";
+#endif
 // ---------- settings you may change ----------
 const char* ZONE = "Kitchen";
 const float HUM_WARN = 80.0;        // % humidity for EARLY_WARNING
@@ -47,7 +51,7 @@ unsigned long vibStart = 0;
 int vibCount = 0;
 unsigned long tDht = 0, tOled = 0, tJson = 0;
 State st = NORMAL;
-
+#if ENABLE_WIFI
 State lastSent = NORMAL;
 unsigned long tWifiTry = 0, tAlertTry = 0;
 bool wasConnected = false;
@@ -79,6 +83,7 @@ bool sendAlert() {
   http.end();
   return code >= 200 && code < 300;
 }
+#endif
 
 void beep(int ms) { digitalWrite(PIN_BUZ, HIGH); delay(ms); digitalWrite(PIN_BUZ, LOW); }
 
@@ -108,9 +113,11 @@ void setup() {
   delay(1200);
   digitalWrite(PIN_RED, LOW); digitalWrite(PIN_GRN, LOW);
   vibStart = millis();
+#if ENABLE_WIFI
   WiFi.mode(WIFI_STA);
   WiFi.begin(WIFI_SSID, WIFI_PASS);
   tWifiTry = millis();
+#endif
 }
 
 void readSensors() {
@@ -184,11 +191,13 @@ void printJson() {
 void loop() {
   readSensors();
   st = decide();
+#if ENABLE_WIFI
   wifiKeepAlive();
   if (st != lastSent && millis() - tAlertTry >= 5000) {
     tAlertTry = millis();
     if (sendAlert()) lastSent = st;
   }
+#endif
   drive();
   unsigned long now = millis();
   if (now - tOled >= 300)  { tOled = now; drawOled(); }
