@@ -165,10 +165,31 @@ void drive() {
   }
 }
 
+bool wifiUp() {
+#if ENABLE_WIFI
+  return WiFi.status() == WL_CONNECTED;
+#else
+  return false;
+#endif
+}
+
+// 18x10 px icon at the top-right corner: dot + 3 arcs, slashed when OFF
+void drawWifi(bool on) {
+  const int cx = 119, cy = 9;
+  oled.fillCircle(cx, cy, 1, SSD1306_WHITE);
+  for (int r = 4; r <= 8; r += 2) oled.drawCircleHelper(cx, cy, r, 0x3, SSD1306_WHITE);
+  if (!on) {
+    oled.drawLine(110, 0, 127, 10, SSD1306_BLACK);   // clear a gap so the slash stands out
+    oled.drawLine(110, 1, 127, 11, SSD1306_WHITE);
+    oled.drawLine(111, 1, 126, 10, SSD1306_WHITE);
+  }
+}
+
 void drawOled() {
   if (!oledOk) return;
   oled.clearDisplay(); oled.setTextColor(SSD1306_WHITE);
   oled.setTextSize(1); oled.setCursor(0, 0); oled.print("Zone: "); oled.println(ZONE);
+  drawWifi(wifiUp());
   oled.setTextSize(2); oled.setCursor(0, 14);
   oled.println(st == NORMAL ? "NORMAL" : st == EARLY_WARNING ? "WARNING" : st == CONFIRMED_LEAK ? "LEAK!" : "FAULT");
   oled.setTextSize(1);
